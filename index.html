@@ -1,0 +1,1197 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Memories Camera</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <style>
+        body {
+            -webkit-tap-highlight-color: transparent;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        /* 🎨 よりエモく進化したシネマチック・フィルム調フィルター */
+        .filter-active {
+            filter: sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95);
+        }
+        .nav-active {
+            color: #ec4899;
+        }
+        /* iPhone風：インタラクティブなトリミング枠線スタイル */
+        .crop-resizer {
+            border: 2px solid #fff;
+            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6);
+            position: absolute;
+            box-sizing: border-box;
+        }
+        .crop-handle {
+            width: 22px;
+            height: 22px;
+            background: #fff;
+            border: 3px solid #ec4899;
+            position: absolute;
+            border-radius: 50%;
+            z-index: 30;
+        }
+        /* ✂️ トリミング編集時に写真を少し小さく見やすくするクラス */
+        .crop-editing-mode {
+            transform: scale(0.85) !important;
+            transition: transform 0.25s ease-out;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-900 select-none overflow-hidden h-screen flex flex-col">
+
+    <svg width="0" height="0" class="absolute">
+      <defs>
+        <clipPath id="heart-clip" clipPathUnits="objectBoundingBox">
+          <path id="heart-path" d="M 0.5, 0.26 C 0.34, 0.04 0.02, 0.04 0.02, 0.40 C 0.02, 0.68 0.26, 0.85 0.5, 0.98 C 0.74, 0.85 0.98, 0.68 0.98, 0.40 C 0.98, 0.04 0.66, 0.04 0.5, 0.26 Z" />
+        </clipPath>
+      </defs>
+    </svg>
+
+    <div id="account-screen" class="fixed inset-0 bg-white z-50 flex flex-col items-center justify-center p-6">
+        <div class="w-full max-w-sm text-center">
+            <div class="w-16 h-16 bg-pink-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="user" class="w-8 h-8 text-pink-500"></i>
+            </div>
+            <h2 class="text-2xl font-bold mb-2 lang-txt" data-ja="思い出アカウント連携" data-en="Cloud Sync Account">思い出アカウント連携</h2>
+            <p class="text-gray-500 text-sm mb-6 lang-txt" data-ja="メールアドレスを入力して、複数デバイス間で思い出を同期します。" data-en="Enter your email to sync your memories across multiple devices.">メールアドレスを入力して、複数デバイス間で思い出を同期します。</p>
+            <input type="email" id="account-email" placeholder="example@mail.com" class="w-full border border-gray-300 rounded-xl px-4 py-3 mb-4 text-center focus:outline-pink-500">
+            <button onclick="login()" class="w-full bg-pink-500 text-white py-3 rounded-xl font-bold shadow-md active:scale-98 transition-transform lang-txt" data-ja="ログインして始める" data-en="Get Started">ログインして始める</button>
+        </div>
+    </div>
+
+    <div id="passcode-screen" class="hidden fixed inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
+        <h2 class="text-xl font-bold mb-2 lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</h2>
+        <p class="text-gray-400 text-sm mb-6 lang-txt" data-ja="思い出を守るためパスコードを入力してください" data-en="Please enter passcode to unlock">思い出を守るためパスコードを入力してください</p>
+        <input type="text" id="passcode-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" oninput="checkPasscodeAuto(this)" class="tracking-widest text-center text-3xl w-32 border-b-2 border-gray-300 focus:outline-none focus:border-pink-500 mb-6" style="-webkit-text-security: disc;">
+        <div class="flex gap-4">
+            <button onclick="verifyPasscode()" class="bg-pink-500 text-white px-6 py-2 rounded-xl font-bold lang-txt" data-ja="解除" data-en="Unlock">解除</button>
+            <button onclick="cancelPasscode()" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-xl lang-txt" data-ja="キャンセル" data-en="Cancel">キャンセル</button>
+        </div>
+    </div>
+
+    <main class="flex-1 overflow-y-auto pb-28 relative">
+        
+        <section id="view-camera" class="h-full flex flex-col bg-black text-white relative">
+            <div class="flex justify-between items-center p-4 z-10 bg-gradient-to-b from-black/50 to-transparent absolute top-0 w-full">
+                <button onclick="toggleFilter()" class="flex items-center gap-1 bg-black/40 px-3 py-1 rounded-full text-sm">
+                    <i data-lucide="sparkles" class="w-4 h-4 text-yellow-400"></i> <span class="lang-txt" data-ja="フィルター" data-en="Filter">フィルター</span>: <span id="filter-status">ON</span>
+                </button>
+                <button onclick="switchCamera()" class="p-2.5 bg-black/60 rounded-full border border-white/20 flex items-center justify-center active:scale-90 transition-transform">
+                    <i data-lucide="refresh-cw" class="w-5 h-5 text-white"></i>
+                </button>
+            </div>
+
+            <div class="flex-1 flex items-center justify-center bg-zinc-900 overflow-hidden relative">
+                <video id="video-preview" autoplay playsinline muted class="w-full h-full object-cover filter-active transition-transform duration-200"></video>
+                <div id="video-timer" class="hidden absolute top-16 left-1/2 -translate-x-1/2 bg-red-600 px-3 py-1 rounded-full text-xs font-bold animate-pulse">00:00</div>
+                <div id="dual-preview" class="hidden absolute top-16 right-4 w-28 h-40 border-2 border-white rounded-lg overflow-hidden bg-gray-800">
+                    <div class="w-full h-full flex items-center justify-center text-xs text-gray-400 lang-txt" data-ja="サブカメラ" data-en="Sub Cam">サブカメラ</div>
+                </div>
+            </div>
+
+            <div class="p-6 bg-black flex flex-col gap-5">
+                <div class="flex justify-center gap-12 text-sm font-medium relative">
+                    <button id="mode-photo" onclick="setCaptureMode('photo')" class="text-white font-bold border-b-2 border-pink-500 pb-1 lang-txt" data-ja="写真" data-en="Photo">写真</button>
+                    <button id="mode-video" onclick="setCaptureMode('video')" class="text-gray-400 pb-1 lang-txt" data-ja="動画" data-en="Video">動画</button>
+                </div>
+                
+                <div class="grid grid-cols-3 items-center px-4 relative">
+                    <div class="flex justify-start">
+                        <button onclick="openLastMediaPreview()" class="w-12 h-12 rounded-full border-2 border-white overflow-hidden bg-zinc-800 p-0 flex items-center justify-center">
+                            <img id="last-photo-preview" class="w-full h-full object-cover hidden">
+                            <div id="last-video-icon" class="w-full h-full flex items-center justify-center text-white bg-zinc-700 hidden"><i data-lucide="video" class="w-5 h-5"></i></div>
+                        </button>
+                    </div>
+                    
+                    <div class="flex justify-center">
+                        <button id="shutter-btn" onclick="handleShutter()" class="w-20 h-20 bg-white rounded-full border-4 border-zinc-400 flex items-center justify-center active:scale-95 transition-transform">
+                            <div id="shutter-inner" class="w-16 h-16 bg-white rounded-full border-2 border-black"></div>
+                        </button>
+                    </div>
+                    
+                    <div class="flex justify-end items-center">
+                        <button id="dual-btn" onclick="toggleDualMode()" class="bg-zinc-800/90 border border-white/20 text-[11px] px-2.5 py-1.5 rounded-xl font-bold flex flex-col items-center gap-0.5 min-w-[64px] transition-all duration-200">
+                            <i data-lucide="layers" class="w-4 h-4 text-pink-400"></i>
+                            <span id="dual-btn-text">OFF</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="text-[10px] text-gray-600 text-center -mt-2" id="user-display"></div>
+            </div>
+        </section>
+
+        <section id="view-album" class="hidden p-4">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-bold flex items-center gap-2">
+                    <i data-lucide="heart" class="text-pink-500 fill-pink-500"></i> <span class="lang-txt" data-ja="メモリー" data-en="Memories">メモリー</span>
+                </h1>
+                <button onclick="createNewAlbum()" class="bg-pink-100 text-pink-600 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1">
+                    <i data-lucide="folder-plus" class="w-4 h-4"></i> <span class="lang-txt" data-ja="アルバム作成" data-en="New Album">アルバム作成</span>
+                </button>
+            </div>
+            
+            <div class="flex gap-2 mb-4 bg-gray-200 p-1 rounded-lg text-sm">
+                <button id="tab-all" onclick="switchAlbumTab('all')" class="flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium lang-txt" data-ja="すべて" data-en="All">すべて</button>
+                <button id="tab-folders" onclick="switchAlbumTab('folders')" class="flex-1 py-1.5 text-center text-gray-600 lang-txt" data-ja="アルバム別" data-en="Albums">アルバム別</button>
+            </div>
+
+            <div id="all-photos-container">
+                <div id="photos-grid" class="grid grid-cols-3 gap-2"></div>
+            </div>
+
+            <div id="folders-container" class="hidden flex flex-col gap-3"></div>
+
+            <div id="empty-state" class="text-center py-20 text-gray-400">
+                <i data-lucide="image" class="w-12 h-12 mx-auto mb-2 opacity-50"></i>
+                <p class="lang-txt" data-ja="まだ思い出がありません。" data-en="No memories yet.">まだ思い出がありません。</p>
+            </div>
+        </section>
+
+        <section id="view-map" class="hidden h-full flex flex-col">
+            <div id="map" class="w-full flex-1"></div>
+        </section>
+
+        <section id="view-stats" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="📊 統計" data-en="📊 Stats">📊 統計</h1>
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="総撮影枚数" data-en="Total Photos">総撮影枚数</p>
+                    <p id="stat-count" class="text-3xl font-bold text-pink-500 mt-1">0枚</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-xs border border-gray-100">
+                    <p class="text-gray-500 text-xs lang-txt" data-ja="動画合計" data-en="Total Videos">動画合計</p>
+                    <p id="stat-video-count" class="text-3xl font-bold text-blue-500 mt-1">0本</p>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-settings" class="hidden p-6">
+            <h1 class="text-2xl font-bold mb-6 lang-txt" data-ja="⚙️ 設定" data-en="⚙️ Settings">⚙️ 設定</h1>
+            <div class="bg-white rounded-xl shadow-xs border border-gray-100 divide-y divide-gray-100">
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm">Language / 言語</p>
+                        <p class="text-xs text-gray-400">Select application language</p>
+                    </div>
+                    <select id="lang-select" onchange="changeLanguage(this.value)" class="text-xs bg-gray-100 p-2 rounded-lg font-bold">
+                        <option value="ja">日本語</option>
+                        <option value="en">English</option>
+                    </select>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="シャッター音" data-en="Shutter Sound">シャッター音</p>
+                        <p class="text-xs text-gray-400 lang-txt" data-ja="撮影時にシャッター音を鳴らします" data-en="Play sounds when capturing">撮影時にシャッター音を鳴らします</p>
+                    </div>
+                    <input type="checkbox" id="shutter-sound-toggle" onchange="isShutterSoundOn = this.checked" class="w-5 h-5 accent-pink-500" checked>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="パスコードロック" data-en="Passcode Lock">パスコードロック</p>
+                        <p class="text-xs text-gray-400" id="passcode-status-text">オフ</p>
+                    </div>
+                    <button onclick="setupPasscode()" class="text-xs bg-pink-100 text-pink-600 px-3 py-1.5 rounded-lg font-bold lang-txt" data-ja="設定/変更" data-en="Change">設定/変更</button>
+                </div>
+                <div class="p-4 flex justify-between items-center">
+                    <div>
+                        <p class="font-medium text-sm lang-txt" data-ja="現在のアカウント" data-en="Account">現在のアカウント</p>
+                        <p id="current-user-email" class="text-xs text-gray-400">-</p>
+                    </div>
+                    <button onclick="logout()" class="text-xs bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg lang-txt" data-ja="ログアウト" data-en="Sign Out">ログアウト</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="detail-modal" class="hidden fixed inset-0 bg-black z-50 flex flex-col justify-between text-white select-none">
+        <div class="flex justify-between items-center p-4 bg-gradient-to-b from-black/80 to-transparent z-10">
+            <button onclick="closeDetailModal()" class="p-2"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+            <div class="text-center">
+                <input type="text" id="modal-title-input" class="bg-transparent text-center font-bold border-b border-transparent focus:border-white focus:outline-none px-2 py-0.5 text-lg" placeholder="Title">
+            </div>
+            <button onclick="deleteCurrentMedia()" class="p-2 text-red-400 active:scale-90"><i data-lucide="trash-2" class="w-6 h-6"></i></button>
+        </div>
+
+        <div id="modal-media-container" class="flex-1 flex items-center justify-center overflow-hidden p-2 relative" ontouchstart="handleMediaTouchStart(event)" ontouchmove="handleMediaTouchMove(event)" ontouchend="handleMediaTouchEnd(event)">
+            <div id="crop-wrapper" class="relative max-w-full max-h-full flex items-center justify-center">
+                <img id="modal-img" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200">
+                <video id="modal-video" class="max-w-full max-h-full object-contain hidden pointer-events-none transition-transform duration-200" loop></video>
+                
+                <div id="crop-interactive-box" class="hidden absolute crop-resizer pointer-events-auto">
+                    <div class="crop-handle top-0 left-0 -translate-x-1/2 -translate-y-1/2" data-handle="tl"></div>
+                    <div class="crop-handle top-0 right-0 translate-x-1/2 -translate-y-1/2" data-handle="tr"></div>
+                    <div class="crop-handle bottom-0 left-0 -translate-x-1/2 translate-y-1/2" data-handle="bl"></div>
+                    <div class="crop-handle bottom-0 right-0 translate-x-1/2 translate-y-1/2" data-handle="br"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-4 bg-gradient-to-t from-black/80 to-transparent flex flex-col gap-3 z-10">
+            <div class="flex justify-around items-center text-sm">
+                <button onclick="openCropPanel()" id="crop-btn" class="flex flex-col items-center gap-1 text-gray-300 active:text-pink-400">
+                    <i data-lucide="crop" class="w-5 h-5"></i><span class="lang-txt" data-ja="編集・トリミング" data-en="Edit / Crop">編集・トリミング</span>
+                </button>
+                <button onclick="assignToAlbumPrompt()" class="flex flex-col items-center gap-1 text-gray-300 active:text-pink-400">
+                    <i data-lucide="folder-heart" class="w-5 h-5"></i><span class="lang-txt" data-ja="アルバムに追加" data-en="Add to Album">アルバムに追加</span>
+                </button>
+            </div>
+        </div>
+
+        <div id="crop-panel" class="hidden absolute bottom-24 left-4 right-4 bg-zinc-900/95 backdrop-blur-md p-4 rounded-2xl text-white space-y-4 shadow-2xl z-20">
+            <div class="flex justify-around items-center text-xs">
+                <button onclick="setCropShape('rect')" class="px-3 py-1.5 rounded-full" id="btn-shape-rect">四角</button>
+                <button onclick="setCropShape('circle')" class="px-3 py-1.5 rounded-full" id="btn-shape-circle">丸形</button>
+                <button onclick="setCropShape('heart')" class="px-3 py-1.5 rounded-full" id="btn-shape-heart">ハート形</button>
+            </div>
+            
+            <div id="video-cut-controls" class="hidden space-y-2 text-xs px-2 border-t border-zinc-800 pt-2">
+                <div class="flex items-center gap-2">
+                    <span class="w-16 text-gray-400 lang-txt" data-ja="開始位置:" data-en="Start:">開始位置:</span>
+                    <input type="range" id="trim-start" min="0" max="100" value="0" oninput="applyLiveVideoTrim()" class="flex-1 accent-pink-500">
+                    <span id="trim-start-val">0.0s</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="w-16 text-gray-400 lang-txt" data-ja="終了位置:" data-en="End:">終了位置:</span>
+                    <input type="range" id="trim-end" min="0" max="100" value="100" oninput="applyLiveVideoTrim()" class="flex-1 accent-pink-500">
+                    <span id="trim-end-val">0.0s</span>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-3 text-xs pt-1">
+                <button onclick="cancelCrop()" class="px-4 py-2 bg-zinc-700 rounded-xl lang-txt" data-ja="キャンセル" data-en="Cancel">キャンセル</button>
+                <button onclick="saveCrop()" class="px-4 py-2 bg-pink-500 font-bold rounded-xl lang-txt" data-ja="完了" data-en="Done">完了</button>
+            </div>
+        </div>
+
+        <div id="detail-info-panel" class="absolute bottom-0 left-0 right-0 bg-white text-gray-900 rounded-t-3xl p-6 transform translate-y-full transition-transform duration-300 z-30 shadow-2xl">
+            <div class="w-12 h-1.5 bg-gray-300 rounded-full mx-auto mb-4"></div>
+            <h3 class="text-lg font-bold mb-4 flex items-center gap-2"><i data-lucide="info" class="w-5 h-5 text-pink-500"></i> <span class="lang-txt" data-ja="詳細情報" data-en="Details">詳細情報</span></h3>
+            <div class="space-y-3 text-sm">
+                <div class="flex justify-between border-b border-gray-100 pb-2">
+                    <span class="text-gray-500 lang-txt" data-ja="撮影日時" data-en="Date">撮影日時</span>
+                    <span id="info-date" class="font-medium text-gray-800"></span>
+                </div>
+                <div class="flex justify-between border-b border-gray-100 pb-2">
+                    <span class="text-gray-500 lang-txt" data-ja="位置情報" data-en="Location">位置情報</span>
+                    <span id="info-geo" class="font-medium text-gray-800"></span>
+                </div>
+                <div class="flex justify-between border-b border-gray-100 pb-2">
+                    <span class="text-gray-500 lang-txt" data-ja="保存先アルバム" data-en="Album">保存先アルバム</span>
+                    <span id="info-album" class="font-medium text-gray-800"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <nav class="fixed bottom-6 left-6 right-6 bg-white/95 backdrop-blur-md border border-gray-200/60 flex justify-center gap-2 py-2.5 rounded-2xl z-40 shadow-xl max-w-md mx-auto px-2">
+        <button onclick="trySwitchView('camera')" id="nav-camera" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400 nav-active">
+            <i data-lucide="camera" class="w-5 h-5"></i><span class="lang-txt" data-ja="撮る" data-en="Camera">撮る</span>
+        </button>
+        <button onclick="trySwitchView('album')" id="nav-album" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="image" class="w-5 h-5"></i><span class="lang-txt" data-ja="思い出" data-en="Memories">思い出</span>
+        </button>
+        <button onclick="trySwitchView('map')" id="nav-map" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="map-pin" class="w-5 h-5"></i><span class="lang-txt" data-ja="マップ" data-en="Map">マップ</span>
+        </button>
+        <button onclick="trySwitchView('stats')" id="nav-stats" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="bar-chart-3" class="w-5 h-5"></i><span class="lang-txt" data-ja="統計" data-en="Stats">統計</span>
+        </button>
+        <button onclick="trySwitchView('settings')" id="nav-settings" class="flex-1 flex flex-col items-center gap-0.5 text-xs text-gray-400">
+            <i data-lucide="settings" class="w-5 h-5"></i><span class="lang-txt" data-ja="設定" data-en="Settings">設定</span>
+        </button>
+    </nav>
+
+    <script>
+        let db;
+        let localStream;
+        let currentFacingMode = 'environment';
+        let isFilterOn = true;
+        let isDualMode = false;
+        let mapInstance = null;
+        let mapMarkers = [];
+        
+        let currentMode = 'photo'; 
+        let isRecording = false;
+        let mediaRecorder;
+        let recordedChunks = [];
+        let timerInterval;
+        let currentUserEmail = "";
+        let currentAlbumTab = 'all'; 
+        let currentViewingPhotoId = null; 
+        let pendingViewName = null; 
+        let lastCapturedItem = null;
+
+        let isShutterSoundOn = true; 
+        let displayedMediaItems = []; 
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let isInfoPanelOpen = false;
+        
+        let tempCropStyle = { shape: 'rect', top: 0, left: 0, right: 0, bottom: 0, panX: 0, panY: 0, videoStart: 0, videoEnd: 999 };
+        let isPasscodeUnlockedSession = false;
+        let currentLang = localStorage.getItem('memories_lang') || 'ja';
+
+        let capturedVideoThumbnail = "";
+        let isDraggingBox = false;
+        let activeHandle = null;
+        let dragStartX = 0, dragStartY = 0;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            initDatabase();
+            checkLoginStatus();
+            updatePasscodeUI();
+            initSwipeEvents();
+            applyLanguage();
+            setCaptureMode('photo');
+        });
+
+        function changeLanguage(lang) {
+            currentLang = lang;
+            localStorage.setItem('memories_lang', lang);
+            applyLanguage();
+        }
+
+        function applyLanguage() {
+            document.querySelectorAll('.lang-txt').forEach(el => {
+                const ja = el.getAttribute('data-ja');
+                const en = el.getAttribute('data-en');
+                el.innerText = currentLang === 'ja' ? ja : en;
+            });
+            if(document.getElementById('lang-select')) document.getElementById('lang-select').value = currentLang;
+            const titleInput = document.getElementById('modal-title-input');
+            if(titleInput) titleInput.placeholder = currentLang === 'ja' ? 'タイトルを入力' : 'Enter Title';
+        }
+
+        function checkLoginStatus() {
+            const savedEmail = localStorage.getItem('memories_user_email');
+            if (savedEmail) {
+                currentUserEmail = savedEmail;
+                document.getElementById('account-screen').classList.add('hidden');
+                document.getElementById('current-user-email').innerText = savedEmail;
+                startCamera();
+            } else {
+                document.getElementById('account-screen').classList.remove('hidden');
+            }
+        }
+
+        function login() {
+            const emailInput = document.getElementById('account-email').value.trim();
+            if (!emailInput || !emailInput.includes('@')) {
+                alert(currentLang === 'ja' ? '正しいメールアドレスを入力してください。' : 'Please enter a valid email.');
+                return;
+            }
+            localStorage.setItem('memories_user_email', emailInput);
+            currentUserEmail = emailInput;
+            document.getElementById('account-screen').classList.add('hidden');
+            document.getElementById('current-user-email').innerText = emailInput;
+            startCamera();
+            loadPhotos();
+        }
+
+        function logout() {
+            if(confirm(currentLang === 'ja' ? 'ログアウトしますか？' : 'Sign out?')) {
+                localStorage.removeItem('memories_user_email');
+                if (localStream) localStream.getTracks().forEach(track => track.stop());
+                location.reload();
+            }
+        }
+
+        function initDatabase() {
+            const request = indexedDB.open('MemoriesAppDB', 3);
+            request.onupgradeneeded = (e) => {
+                const dbInstance = e.target.result;
+                if (!dbInstance.objectStoreNames.contains('photos')) {
+                    dbInstance.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+                }
+            };
+            request.onsuccess = (e) => { db = e.target.result; loadPhotos(); };
+        }
+
+        async function syncCloudData() {
+            if (!currentUserEmail || !db) return;
+            const bucketId = "mem_sync_v2_2026";
+            const secureKey = btoa(unescape(encodeURIComponent(currentUserEmail))).replace(/=/g, "");
+            const syncUrl = `https://kvdb.io/${bucketId}/${secureKey}`;
+
+            try {
+                const tx = db.transaction(['photos'], 'readonly');
+                const store = tx.objectStore('photos');
+                store.getAll().onsuccess = async (event) => {
+                    const localItems = event.target.result.filter(i => i.user === currentUserEmail);
+                    const res = await fetch(syncUrl);
+                    let cloudItems = [];
+                    if (res.ok) cloudItems = await res.json();
+
+                    const localMap = new Map(localItems.map(i => [i.timestamp, i]));
+                    const cloudMap = new Map(cloudItems.map(i => [i.timestamp, i]));
+                    
+                    let hasNewLocalData = false;
+                    const writeTx = db.transaction(['photos'], 'readwrite');
+                    const writeStore = writeTx.objectStore('photos');
+
+                    for (const [ts, cItem] of cloudMap.entries()) {
+                        if (!localMap.has(ts)) {
+                            delete cItem.id; 
+                            writeStore.add(cItem);
+                            hasNewLocalData = true;
+                        }
+                    }
+
+                    let finalMergedList = [...localItems];
+                    for (const [ts, cItem] of cloudMap.entries()) {
+                        if (!localMap.has(ts)) finalMergedList.push(cItem);
+                    }
+
+                    await fetch(syncUrl, {
+                        method: 'POST',
+                        body: JSON.stringify(finalMergedList),
+                        headers: { 'Content-Type': 'application/json' }
+                    });
+
+                    if (hasNewLocalData) loadPhotos();
+                };
+            } catch (e) { console.warn("Sync error:", e); }
+        }
+
+        // 🎵 iPhone純正カメラアプリに極限まで近づけた、滑らかでリアルなアコースティック調シャッター音
+        function playShutterSound(type) {
+            if (!isShutterSoundOn) return;
+            try {
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                
+                if (type === 'photo') {
+                    const triggerClick = (delay, volume) => {
+                        const bufferSize = audioCtx.sampleRate * 0.04;
+                        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                        const data = buffer.getChannelData(0);
+                        for (let i = 0; i < bufferSize; i++) { data[i] = Math.random() * 2 - 1; }
+                        const noise = audioCtx.createBufferSource();
+                        noise.buffer = buffer;
+                        const filter = audioCtx.createBiquadFilter();
+                        filter.type = 'bandpass'; filter.frequency.setValueAtTime(1300, audioCtx.currentTime + delay); filter.Q.value = 4;
+                        const gain = audioCtx.createGain();
+                        gain.gain.setValueAtTime(0, audioCtx.currentTime + delay);
+                        gain.gain.linearRampToValueAtTime(volume, audioCtx.currentTime + delay + 0.002);
+                        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + 0.035);
+                        noise.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+                        noise.start(audioCtx.currentTime + delay);
+                    };
+                    triggerClick(0, 0.4); triggerClick(0.038, 0.3);
+                } 
+                else if (type === 'video-start') {
+                    // iPhone純正の「ポンッ」という優しく丸みのある高品位な開始音
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(554.37, audioCtx.currentTime); // C#5
+                    osc.frequency.exponentialRampToValueAtTime(659.25, audioCtx.currentTime + 0.08); // E5
+                    gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + 0.01);
+                    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+                    osc.connect(gain); gain.connect(audioCtx.destination);
+                    osc.start(); osc.stop(audioCtx.currentTime + 0.12);
+                } 
+                else if (type === 'video-stop') {
+                    // iPhone純正の「ピピッ」に近い、短くスマートに静止する終了音
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(659.25, audioCtx.currentTime); // E5
+                    osc.frequency.setValueAtTime(554.37, audioCtx.currentTime + 0.05); // C#5
+                    gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0.25, audioCtx.currentTime + 0.01);
+                    gain.gain.setValueAtTime(0.25, audioCtx.currentTime + 0.05);
+                    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+                    osc.connect(gain); gain.connect(audioCtx.destination);
+                    osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        function updatePasscodeUI() {
+            const hasPasscode = localStorage.getItem('memories_passcode');
+            document.getElementById('passcode-status-text').innerText = hasPasscode ? (currentLang==='ja'?"オン":"ON") : (currentLang==='ja'?"オフ":"OFF");
+        }
+
+        function setupPasscode() {
+            const code = prompt(currentLang === 'ja' ? "新しい4桁のパスコードを入力してください（空欄でロックオフ）:" : "Enter 4-digit passcode:");
+            if (code === null) return;
+            if (code === "") {
+                localStorage.removeItem('memories_passcode'); isPasscodeUnlockedSession = false;
+            } else if (/^\d{4}$/.test(code)) {
+                localStorage.setItem('memories_passcode', code); isPasscodeUnlockedSession = false;
+                alert(currentLang === 'ja' ? "パスコードを設定しました。" : "Passcode updated.");
+            } else {
+                alert(currentLang === 'ja' ? "4桁の数字で入力してください。" : "Must be 4 digits.");
+            }
+            updatePasscodeUI();
+        }
+
+        function trySwitchView(viewName) {
+            const passcode = localStorage.getItem('memories_passcode');
+            if (viewName === 'album' && passcode && !isPasscodeUnlockedSession) {
+                pendingViewName = viewName;
+                document.getElementById('passcode-screen').classList.remove('hidden');
+                const input = document.getElementById('passcode-input');
+                input.value = ''; input.focus();
+            } else { switchView(viewName); }
+        }
+
+        function checkPasscodeAuto(inputEl) {
+            const passcode = localStorage.getItem('memories_passcode');
+            if (inputEl.value.length === 4) {
+                if (inputEl.value === passcode) {
+                    isPasscodeUnlockedSession = true;
+                    document.getElementById('passcode-screen').classList.add('hidden');
+                    if (pendingViewName) { switchView(pendingViewName); pendingViewName = null; }
+                } else {
+                    alert(currentLang === 'ja' ? "パスコードが違います。" : "Incorrect passcode.");
+                    inputEl.value = '';
+                }
+            }
+        }
+
+        function verifyPasscode() {
+            const inputEl = document.getElementById('passcode-input');
+            const passcode = localStorage.getItem('memories_passcode');
+            if (inputEl.value === passcode) {
+                isPasscodeUnlockedSession = true;
+                document.getElementById('passcode-screen').classList.add('hidden');
+                if (pendingViewName) { switchView(pendingViewName); pendingViewName = null; }
+            } else {
+                alert(currentLang === 'ja' ? "パスコードが違います。" : "Incorrect passcode.");
+                inputEl.value = '';
+            }
+        }
+
+        function cancelPasscode() { document.getElementById('passcode-screen').classList.add('hidden'); pendingViewName = null; }
+
+        async function startCamera() {
+            if (!currentUserEmail) return;
+            if (localStream) { localStream.getTracks().forEach(track => track.stop()); }
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true });
+                const videoElement = document.getElementById('video-preview');
+                videoElement.srcObject = localStream;
+                videoElement.style.transform = (currentFacingMode === 'user') ? 'scaleX(-1)' : 'none';
+            } catch (err) { console.error(err); }
+        }
+
+        function switchCamera() {
+            currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+            startCamera();
+        }
+
+        function setCaptureMode(mode) {
+            if (isRecording) return;
+            currentMode = mode;
+            const photoBtn = document.getElementById('mode-photo');
+            const videoBtn = document.getElementById('mode-video');
+            const shutterInner = document.getElementById('shutter-inner');
+            const dualBtn = document.getElementById('dual-btn');
+
+            if (mode === 'photo') {
+                photoBtn.className = "text-white font-bold border-b-2 border-pink-500 pb-1 lang-txt";
+                videoBtn.className = "text-gray-400 pb-1 lang-txt";
+                shutterInner.className = "w-16 h-16 bg-white rounded-full border-2 border-black";
+                dualBtn.classList.remove('opacity-0', 'pointer-events-none');
+            } else {
+                if(isDualMode) toggleDualMode();
+                videoBtn.className = "text-white font-bold border-b-2 border-pink-500 pb-1 lang-txt";
+                photoBtn.className = "text-gray-400 pb-1 lang-txt";
+                shutterInner.className = "w-16 h-16 bg-red-600 rounded-full border-2 border-black animate-pulse";
+                dualBtn.classList.add('opacity-0', 'pointer-events-none');
+            }
+        }
+
+        function handleShutter() {
+            if (currentMode === 'photo') { takeSnapshot(); } 
+            else { if (!isRecording) startRecording(); else stopRecording(); }
+        }
+
+        async function takeSnapshot() {
+            const video = document.getElementById('video-preview');
+            if (isDualMode) {
+                playShutterSound('photo');
+                const canvas1 = document.createElement('canvas');
+                canvas1.width = video.videoWidth; canvas1.height = video.videoHeight;
+                const ctx1 = canvas1.getContext('2d');
+                if (isFilterOn) ctx1.filter = 'sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95)';
+                if(currentFacingMode === 'user') { ctx1.translate(canvas1.width, 0); ctx1.scale(-1, 1); }
+                ctx1.drawImage(video, 0, 0, canvas1.width, canvas1.height);
+                const mainImgData = canvas1.toDataURL('image/jpeg');
+
+                currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+                await startCamera();
+                
+                setTimeout(() => {
+                    playShutterSound('photo');
+                    const canvas2 = document.createElement('canvas');
+                    canvas2.width = video.videoWidth; canvas2.height = video.videoHeight;
+                    const ctx2 = canvas2.getContext('2d');
+                    if (isFilterOn) ctx2.filter = 'sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95)';
+                    if(currentFacingMode === 'user') { ctx2.translate(canvas2.width, 0); ctx2.scale(-1, 1); }
+                    ctx2.drawImage(video, 0, 0, canvas2.width, canvas2.height);
+
+                    const finalCanvas = document.createElement('canvas');
+                    finalCanvas.width = canvas1.width; finalCanvas.height = canvas1.height;
+                    const finalCtx = finalCanvas.getContext('2d');
+                    finalCtx.drawImage(canvas1, 0, 0);
+                    
+                    const subW = finalCanvas.width * 0.28; const subH = finalCanvas.height * 0.28;
+                    finalCtx.strokeStyle = "#ffffff"; finalCtx.lineWidth = 6;
+                    finalCtx.strokeRect(30, 30, subW, subH);
+                    finalCtx.drawImage(canvas2, 30, 30, subW, subH);
+
+                    finalizeSave(finalCanvas.toDataURL('image/jpeg'), 'image');
+                    currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+                    startCamera();
+                }, 400);
+            } else {
+                playShutterSound('photo');
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+                const ctx = canvas.getContext('2d');
+                if (isFilterOn) ctx.filter = 'sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95)';
+                if(currentFacingMode === 'user') { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                finalizeSave(canvas.toDataURL('image/jpeg'), 'image');
+            }
+            video.style.opacity = 0; setTimeout(() => video.style.opacity = 1, 150);
+        }
+
+        function finalizeSave(dataUrl, type) {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    saveToDB(dataUrl, type, pos.coords.latitude, pos.coords.longitude);
+                }, () => saveToDB(dataUrl, type, null, null));
+            } else { saveToDB(dataUrl, type, null, null); }
+        }
+
+        function startRecording() {
+            playShutterSound('video-start'); 
+            isRecording = true; recordedChunks = [];
+            const stream = document.getElementById('video-preview').srcObject;
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+            mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recordedChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                const reader = new FileReader(); reader.readAsDataURL(blob);
+                reader.onloadend = () => { finalizeSave(reader.result, 'video'); };
+            };
+            mediaRecorder.start();
+            document.getElementById('video-timer').classList.remove('hidden');
+            let secs = 0;
+            timerInterval = setInterval(() => {
+                secs++;
+                const m = String(Math.floor(secs / 60)).padStart(2, '0');
+                const s = String(secs % 60).padStart(2, '0');
+                document.getElementById('video-timer').innerText = `${m}:${s}`;
+            }, 1000);
+        }
+
+        function stopRecording() {
+            playShutterSound('video-stop'); 
+            isRecording = false; 
+
+            const video = document.getElementById('video-preview');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth > 0 ? video.videoWidth / 2 : 320;
+            canvas.height = video.videoHeight > 0 ? video.videoHeight / 2 : 240;
+            const ctx = canvas.getContext('2d');
+            if (isFilterOn) ctx.filter = 'sepia(0.35) contrast(1.15) saturate(1.3) hue-rotate(-5deg) brightness(0.95)';
+            if(currentFacingMode === 'user') { ctx.translate(canvas.width, 0); ctx.scale(-1, 1); }
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            capturedVideoThumbnail = canvas.toDataURL('image/jpeg');
+
+            mediaRecorder.stop(); clearInterval(timerInterval);
+            document.getElementById('video-timer').classList.add('hidden');
+            document.getElementById('video-timer').innerText = "00:00";
+        }
+
+        function generateInitialTitle(dateObj) {
+            const yyyy = dateObj.getFullYear();
+            const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const dd = String(dateObj.getDate()).padStart(2, '0');
+            const hh = String(dateObj.getHours()).padStart(2, '0');
+            const min = String(dateObj.getMinutes()).padStart(2, '0');
+            return `${yyyy}${mm}${dd}${hh}${min}`;
+        }
+
+        function saveToDB(base64Data, type, lat, lng) {
+            if (!db) return;
+            const now = new Date();
+            const transaction = db.transaction(['photos'], 'readwrite');
+            const store = transaction.objectStore('photos');
+            const newItem = {
+                image: base64Data, type: type, timestamp: now.toISOString(),
+                lat: lat || 35.6895, lng: lng || 139.6917, 
+                title: generateInitialTitle(now), album: '未分類', user: currentUserEmail,
+                cropStyle: { shape: 'rect', top: 0, left: 0, right: 0, bottom: 0, panX: 0, panY: 0, videoStart: 0, videoEnd: 999 },
+                thumbnail: type === 'video' ? capturedVideoThumbnail : null
+            };
+            const request = store.add(newItem);
+            request.onsuccess = (e) => {
+                newItem.id = e.target.result; lastCapturedItem = newItem;
+                loadPhotos(); updateLastPreview(newItem); syncCloudData();
+            };
+        }
+
+        function updateLastPreview(item) {
+            const imgPreview = document.getElementById('last-photo-preview');
+            const videoIcon = document.getElementById('last-video-icon');
+            if (item.type === 'image') {
+                imgPreview.src = item.image; imgPreview.classList.remove('hidden'); videoIcon.classList.add('hidden');
+            } else {
+                if(item.thumbnail) { imgPreview.src = item.thumbnail; imgPreview.classList.remove('hidden'); videoIcon.classList.add('hidden'); }
+                else { imgPreview.classList.add('hidden'); videoIcon.classList.remove('hidden'); }
+            }
+        }
+
+        function openLastMediaPreview() { if (lastCapturedItem) openDetailModal(lastCapturedItem); }
+
+        function loadPhotos() {
+            if (!db || !currentUserEmail) return;
+            const transaction = db.transaction(['photos'], 'readonly');
+            const store = transaction.objectStore('photos');
+            store.getAll().onsuccess = (e) => {
+                const allData = e.target.result.filter(item => item.user === currentUserEmail);
+                displayedMediaItems = [...allData].reverse();
+
+                document.getElementById('stat-count').innerText = `${allData.filter(i => i.type === 'image').length}枚`;
+                document.getElementById('stat-video-count').innerText = `${allData.filter(i => i.type === 'video').length}本`;
+
+                const emptyState = document.getElementById('empty-state');
+                if(allData.length > 0) emptyState.classList.add('hidden'); else emptyState.classList.remove('hidden');
+
+                const grid = document.getElementById('photos-grid');
+                grid.innerHTML = '';
+                displayedMediaItems.forEach(item => {
+                    const div = document.createElement('div');
+                    div.className = 'aspect-square bg-zinc-200 relative rounded-lg overflow-hidden active:scale-95 transition-transform';
+                    div.onclick = () => openDetailModal(item);
+                    
+                    let clipStyleStr = "";
+                    if (item.cropStyle) {
+                        if (item.cropStyle.shape === 'rect') clipStyleStr = `style="clip-path: inset(${item.cropStyle.top}% ${item.cropStyle.right}% ${item.cropStyle.bottom}% ${item.cropStyle.left}%);"`;
+                        else if (item.cropStyle.shape === 'circle') clipStyleStr = `style="clip-path: circle(40% at calc(50% + ${item.cropStyle.panX}px) calc(50% + ${item.cropStyle.panY}px));"`;
+                        else if (item.cropStyle.shape === 'heart') clipStyleStr = `style="clip-path: url(#heart-clip);"`; 
+                    }
+
+                    if (item.type === 'image') {
+                        div.innerHTML = `<img src="${item.image}" ${clipStyleStr} class="w-full h-full object-cover">`;
+                    } else {
+                        const showThumb = item.thumbnail || item.image;
+                        div.innerHTML = `
+                            <img src="${showThumb}" ${clipStyleStr} class="w-full h-full object-cover opacity-90">
+                            <div class="absolute inset-0 flex items-center justify-center text-white drop-shadow-md">
+                                <i data-lucide="video" class="w-7 h-7"></i>
+                            </div>
+                            <span class="absolute bottom-1 right-1 bg-black/60 text-[10px] text-white px-1 rounded lang-txt" data-ja="動画" data-en="Video">動画</span>`;
+                    }
+                    if(item.title) {
+                        div.innerHTML += `<div class="absolute bottom-0 left-0 right-0 bg-black/40 text-[10px] text-white p-1 truncate">${item.title}</div>`;
+                    }
+                    grid.appendChild(div);
+                });
+
+                const foldersContainer = document.getElementById('folders-container');
+                foldersContainer.innerHTML = '';
+                const albumMap = {};
+                allData.forEach(item => {
+                    const aName = item.album || '未分類';
+                    if (!albumMap[aName]) albumMap[aName] = []; albumMap[aName].push(item);
+                });
+
+                Object.keys(albumMap).forEach(albumName => {
+                    const items = albumMap[albumName];
+                    const folderRow = document.createElement('div');
+                    folderRow.className = "bg-white p-4 rounded-xl border border-gray-100 flex items-center justify-between active:bg-gray-50";
+                    let thumbHtml = `<div class="w-12 h-12 bg-gray-200 rounded-lg flex items-center justify-center"><i data-lucide="folder" class="text-gray-400"></i></div>`;
+                    if(items.length > 0) thumbHtml = `<img src="${items[0].thumbnail || items[0].image}" class="w-12 h-12 object-cover rounded-lg">`;
+
+                    folderRow.innerHTML = `<div class="flex items-center gap-3">${thumbHtml}<div><p class="font-bold text-sm text-gray-800">${albumName}</p><p class="text-xs text-gray-400">${items.length} items</p></div></div><i data-lucide="chevron-right" class="w-5 h-5 text-gray-300"></i>`;
+                    folderRow.onclick = () => openSpecificAlbumView(albumName, items);
+                    foldersContainer.appendChild(folderRow);
+                });
+
+                lucide.createIcons(); updateMapMarkers(allData); applyLanguage();
+            };
+        }
+
+        function createNewAlbum() {
+            const name = prompt(currentLang==='ja'?"新しいアルバム名を入力してください:":"Enter album name:");
+            if (!name) return;
+            let albums = JSON.parse(localStorage.getItem(`albums_${currentUserEmail}`)) || [];
+            if (!albums.includes(name)) {
+                albums.push(name); localStorage.setItem(`albums_${currentUserEmail}`, JSON.stringify(albums)); loadPhotos();
+            }
+        }
+
+        function openSpecificAlbumView(name, items) {
+            switchAlbumTab('all'); document.getElementById('tab-all').innerText = `${name}`;
+            displayedMediaItems = [...items].reverse(); switchAlbumTab('all'); loadPhotos(); 
+        }
+
+        function switchAlbumTab(tab) {
+            currentAlbumTab = tab; document.getElementById('tab-all').innerText = currentLang==='ja'?"すべて":"All";
+            if (tab === 'all') {
+                document.getElementById('tab-all').className = "flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium";
+                document.getElementById('tab-folders').className = "flex-1 py-1.5 text-center text-gray-600";
+                document.getElementById('all-photos-container').classList.remove('hidden'); document.getElementById('folders-container').classList.add('hidden');
+            } else {
+                document.getElementById('tab-folders').className = "flex-1 py-1.5 bg-white rounded-md shadow-xs text-center font-medium";
+                document.getElementById('tab-all').className = "flex-1 py-1.5 text-center text-gray-600";
+                document.getElementById('all-photos-container').classList.add('hidden'); document.getElementById('folders-container').classList.remove('hidden');
+            }
+        }
+
+        function openDetailModal(item) {
+            currentViewingPhotoId = item.id;
+            document.getElementById('crop-panel').classList.add('hidden');
+            document.getElementById('crop-interactive-box').classList.add('hidden');
+            hideInfoPanel();
+
+            const modal = document.getElementById('detail-modal');
+            const img = document.getElementById('modal-img');
+            const video = document.getElementById('modal-video');
+            const titleInput = document.getElementById('modal-title-input');
+            
+            // 通常表示に戻すため縮小クラスを解除
+            img.classList.remove('crop-editing-mode');
+            video.classList.remove('crop-editing-mode');
+
+            const format24h = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false };
+            document.getElementById('info-date').innerText = new Date(item.timestamp).toLocaleString('ja-JP', format24h);
+            document.getElementById('info-geo').innerText = `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`;
+            document.getElementById('info-album').innerText = item.album || '未分類';
+
+            titleInput.value = item.title || "";
+            titleInput.onchange = (e) => updateMediaTitle(item.id, e.target.value);
+
+            const targetElement = (item.type === 'image') ? img : video;
+            if (item.type === 'image') {
+                img.src = item.image; img.classList.remove('hidden'); video.classList.add('hidden'); video.pause();
+            } else {
+                video.src = item.image; video.classList.remove('hidden'); img.classList.add('hidden');
+                video.ontimeupdate = () => {
+                    if (item.cropStyle && item.cropStyle.videoEnd) {
+                        if (video.currentTime > item.cropStyle.videoEnd) { video.currentTime = item.cropStyle.videoStart || 0; }
+                    }
+                };
+                video.onloadedmetadata = () => { video.currentTime = item.cropStyle.videoStart || 0; video.play(); };
+            }
+
+            renderCropStyle(targetElement, item.cropStyle);
+            modal.classList.remove('hidden');
+            lucide.createIcons(); applyLanguage();
+        }
+
+        function closeDetailModal() {
+            document.getElementById('detail-modal').classList.add('hidden');
+            document.getElementById('modal-video').pause();
+            hideInfoPanel();
+        }
+
+        function initSwipeEvents() {
+            const container = document.getElementById('modal-media-container');
+            container.addEventListener('touchstart', (e) => {
+                if (e.target.classList.contains('crop-handle') || isDraggingBox) return;
+                touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY;
+            }, { passive: true });
+
+            container.addEventListener('touchend', (e) => {
+                if (isDraggingBox || activeHandle) return;
+                if (!document.getElementById('crop-panel').classList.contains('hidden')) return;
+
+                const deltaX = e.changedTouches[0].clientX - touchStartX;
+                const deltaY = e.changedTouches[0].clientY - touchStartY;
+
+                if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 60) {
+                    if (isInfoPanelOpen) return;
+                    if (deltaX > 0) navigateMedia(-1); else navigateMedia(1);
+                } 
+                else if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > 60) {
+                    if (deltaY < 0) showInfoPanel(); 
+                    else { if (isInfoPanelOpen) hideInfoPanel(); else closeDetailModal(); }
+                }
+            }, { passive: true });
+        }
+
+        function navigateMedia(direction) {
+            const currentIndex = displayedMediaItems.findIndex(item => item.id === currentViewingPhotoId);
+            if (currentIndex === -1) return;
+            const nextIndex = currentIndex + direction;
+            if (nextIndex >= 0 && nextIndex < displayedMediaItems.length) { openDetailModal(displayedMediaItems[nextIndex]); }
+        }
+
+        function showInfoPanel() { document.getElementById('detail-info-panel').classList.remove('translate-y-full'); isInfoPanelOpen = true; }
+        function hideInfoPanel() { document.getElementById('detail-info-panel').classList.add('translate-y-full'); isInfoPanelOpen = false; }
+
+        function updateMediaTitle(id, newTitle) {
+            const transaction = db.transaction(['photos'], 'readwrite');
+            const store = transaction.objectStore('photos');
+            store.get(id).onsuccess = (e) => {
+                const data = e.target.result; data.title = newTitle;
+                store.put(data).onsuccess = () => { loadPhotos(); syncCloudData(); };
+            };
+        }
+
+        function deleteCurrentMedia() {
+            if (confirm(currentLang==='ja'?'この思い出を削除してもよろしいですか？':'Delete this memory?')) {
+                db.transaction(['photos'], 'readwrite').objectStore('photos').delete(currentViewingPhotoId).onsuccess = () => {
+                    closeDetailModal(); loadPhotos(); syncCloudData();
+                };
+            }
+        }
+
+        function openCropPanel() {
+            const item = displayedMediaItems.find(i => i.id === currentViewingPhotoId);
+            if (!item) return;
+            tempCropStyle = { ...item.cropStyle } || { shape: 'rect', top: 0, left: 0, right: 0, bottom: 0, panX: 0, panY: 0, videoStart: 0, videoEnd: 999 };
+            
+            // ✂️ 4頂点全てを動かしやすくするため、写真を少し小さめに表示
+            document.getElementById('modal-img').classList.add('crop-editing-mode');
+            document.getElementById('modal-video').classList.add('crop-editing-mode');
+
+            setCropShapeUI(tempCropStyle.shape);
+            document.getElementById('crop-panel').classList.remove('hidden');
+
+            const videoControls = document.getElementById('video-cut-controls');
+            if (item.type === 'video') {
+                videoControls.classList.remove('hidden');
+                const videoEl = document.getElementById('modal-video');
+                const duration = videoEl.duration || 10;
+                const startSlider = document.getElementById('trim-start');
+                const endSlider = document.getElementById('trim-end');
+                
+                startSlider.max = Math.floor(duration); endSlider.max = Math.floor(duration);
+                startSlider.value = tempCropStyle.videoStart || 0;
+                endSlider.value = tempCropStyle.videoEnd && tempCropStyle.videoEnd < duration ? tempCropStyle.videoEnd : Math.floor(duration);
+                
+                document.getElementById('trim-start-val').innerText = startSlider.value + "s";
+                document.getElementById('trim-end-val').innerText = endSlider.value + "s";
+            } else { videoControls.classList.add('hidden'); }
+
+            // 縮小処理がDOMに反映されてからトリミングUI枠のサイズを正確に計算
+            setTimeout(() => { updateInteractiveCropUI(); }, 200);
+        }
+
+        function setCropShape(shape) {
+            tempCropStyle.shape = shape;
+            setCropShapeUI(shape);
+            updateInteractiveCropUI();
+        }
+
+        function setCropShapeUI(shape) {
+            ['rect', 'circle', 'heart'].forEach(s => {
+                const btn = document.getElementById(`btn-shape-${s}`);
+                btn.className = (s === shape) ? "px-3 py-1.5 bg-pink-500 font-bold rounded-full" : "px-3 py-1.5 bg-zinc-800 rounded-full";
+            });
+        }
+
+        function updateInteractiveCropUI() {
+            const box = document.getElementById('crop-interactive-box');
+            const target = document.getElementById('modal-img').classList.contains('hidden') ? document.getElementById('modal-video') : document.getElementById('modal-img');
+            
+            if (tempCropStyle.shape === 'rect') {
+                box.classList.remove('hidden');
+                // 縮小された画像の位置とサイズをベースに枠をぴったり配置
+                box.style.top = `calc(${target.offsetTop}px + ${tempCropStyle.top}%)`;
+                box.style.left = `calc(${target.offsetLeft}px + ${tempCropStyle.left}%)`;
+                box.style.width = `${target.offsetWidth * (100 - tempCropStyle.left - tempCropStyle.right) / 100}px`;
+                box.style.height = `${target.offsetHeight * (100 - tempCropStyle.top - tempCropStyle.bottom) / 100}px`;
+            } else {
+                box.classList.add('hidden');
+            }
+            renderCropStyle(target, tempCropStyle);
+        }
+
+        function handleMediaTouchStart(e) {
+            if (document.getElementById('crop-panel').classList.contains('hidden')) return;
+            
+            const handleEl = e.target.closest('.crop-handle');
+            if (handleEl) {
+                activeHandle = handleEl.getAttribute('data-handle');
+                dragStartX = e.touches[0].clientX; dragStartY = e.touches[0].clientY;
+                return;
+            }
+
+            if (tempCropStyle.shape === 'rect' && e.target.closest('#crop-interactive-box')) {
+                isDraggingBox = true;
+                dragStartX = e.touches[0].clientX; dragStartY = e.touches[0].clientY;
+            } else if (tempCropStyle.shape === 'circle' || tempCropStyle.shape === 'heart') {
+                isDraggingBox = true;
+                dragStartX = e.touches[0].clientX; dragStartY = e.touches[0].clientY;
+            }
+        }
+
+        function handleMediaTouchMove(e) {
+            if (document.getElementById('crop-panel').classList.contains('hidden')) return;
+            
+            const dx = e.touches[0].clientX - dragStartX;
+            const dy = e.touches[0].clientY - dragStartY;
+            dragStartX = e.touches[0].clientX; dragStartY = e.touches[0].clientY;
+
+            const target = document.getElementById('modal-img').classList.contains('hidden') ? document.getElementById('modal-video') : document.getElementById('modal-img');
+            const rectW = target.offsetWidth || 300;
+            const rectH = target.offsetHeight || 300;
+
+            if (activeHandle) {
+                const pctX = (dx / rectW) * 100;
+                const pctY = (dy / rectH) * 100;
+                
+                // 動かしている頂点以外の位置は完全に変わらないトリミング処理
+                if (activeHandle === 'tl') { tempCropStyle.top = Math.max(0, Math.min(100 - tempCropStyle.bottom - 5, tempCropStyle.top + pctY)); tempCropStyle.left = Math.max(0, Math.min(100 - tempCropStyle.right - 5, tempCropStyle.left + pctX)); }
+                if (activeHandle === 'tr') { tempCropStyle.top = Math.max(0, Math.min(100 - tempCropStyle.bottom - 5, tempCropStyle.top + pctY)); tempCropStyle.right = Math.max(0, Math.min(100 - tempCropStyle.left - 5, tempCropStyle.right - pctX)); }
+                if (activeHandle === 'bl') { tempCropStyle.bottom = Math.max(0, Math.min(100 - tempCropStyle.top - 5, tempCropStyle.bottom - pctY)); tempCropStyle.left = Math.max(0, Math.min(100 - tempCropStyle.right - 5, tempCropStyle.left + pctX)); }
+                if (activeHandle === 'br') { tempCropStyle.bottom = Math.max(0, Math.min(100 - tempCropStyle.top - 5, tempCropStyle.bottom - pctY)); tempCropStyle.right = Math.max(0, Math.min(100 - tempCropStyle.left - 5, tempCropStyle.right - pctX)); }
+                updateInteractiveCropUI();
+            } else if (isDraggingBox) {
+                if (tempCropStyle.shape === 'rect') {
+                    const pctX = (dx / rectW) * 100; const pctY = (dy / rectH) * 100;
+                    if(tempCropStyle.left + pctX >= 0 && tempCropStyle.right - pctX >= 0) { tempCropStyle.left += pctX; tempCropStyle.right -= pctX; }
+                    if(tempCropStyle.top + pctY >= 0 && tempCropStyle.bottom - pctY >= 0) { tempCropStyle.top += pctY; tempCropStyle.bottom -= pctY; }
+                } else {
+                    tempCropStyle.panX += dx; tempCropStyle.panY += dy;
+                }
+                updateInteractiveCropUI();
+            }
+        }
+
+        function handleMediaTouchEnd() { activeHandle = null; isDraggingBox = false; }
+
+        function applyLiveVideoTrim() {
+            const startVal = parseInt(document.getElementById('trim-start').value);
+            const endVal = parseInt(document.getElementById('trim-end').value);
+            document.getElementById('trim-start-val').innerText = startVal + "s";
+            document.getElementById('trim-end-val').innerText = endVal + "s";
+            tempCropStyle.videoStart = startVal; tempCropStyle.videoEnd = endVal;
+            const videoEl = document.getElementById('modal-video'); videoEl.currentTime = startVal;
+        }
+
+        function renderCropStyle(element, crop) {
+            if (!crop) { element.style.clipPath = 'none'; return; }
+            if (crop.shape === 'rect') {
+                element.style.clipPath = `inset(${crop.top}% ${crop.right}% ${crop.bottom}% ${crop.left}%)`;
+            } else if (crop.shape === 'circle') {
+                element.style.clipPath = `circle(40% at calc(50% + ${crop.panX}px) calc(50% + ${crop.panY}px))`;
+            } else if (crop.shape === 'heart') {
+                element.style.clipPath = 'url(#heart-clip)';
+                const pctX = element.offsetWidth > 0 ? (crop.panX / element.offsetWidth) : 0;
+                const pctY = element.offsetHeight > 0 ? (crop.panY / element.offsetHeight) : 0;
+                const heartPath = document.getElementById('heart-path');
+                if (heartPath) { heartPath.setAttribute('transform', `translate(${pctX}, ${pctY})`); }
+            }
+        }
+
+        function cancelCrop() {
+            document.getElementById('crop-panel').classList.add('hidden');
+            document.getElementById('crop-interactive-box').classList.add('hidden');
+            
+            // 縮小表示クラスを外す
+            document.getElementById('modal-img').classList.remove('crop-editing-mode');
+            document.getElementById('modal-video').classList.remove('crop-editing-mode');
+            
+            const item = displayedMediaItems.find(i => i.id === currentViewingPhotoId);
+            const target = document.getElementById('modal-img').classList.contains('hidden') ? document.getElementById('modal-video') : document.getElementById('modal-img');
+            renderCropStyle(target, item.cropStyle);
+        }
+
+        function saveCrop() {
+            const transaction = db.transaction(['photos'], 'readwrite');
+            const store = transaction.objectStore('photos');
+            store.get(currentViewingPhotoId).onsuccess = (e) => {
+                const data = e.target.result; data.cropStyle = { ...tempCropStyle };
+                store.put(data).onsuccess = () => {
+                    document.getElementById('crop-panel').classList.add('hidden');
+                    document.getElementById('crop-interactive-box').classList.add('hidden');
+                    
+                    // 縮小表示クラスを外す
+                    document.getElementById('modal-img').classList.remove('crop-editing-mode');
+                    document.getElementById('modal-video').classList.remove('crop-editing-mode');
+                    
+                    loadPhotos(); syncCloudData();
+                };
+            };
+        }
+
+        function assignToAlbumPrompt() {
+            let customAlbums = JSON.parse(localStorage.getItem(`albums_${currentUserEmail}`)) || [];
+            if(customAlbums.length === 0) { alert(currentLang==='ja'?"先にアルバムを作成してください。":"Please create an album first."); return; }
+            const choice = prompt(`Index:\n${customAlbums.map((a, i) => `${i + 1}: ${a}`).join("\n")}`);
+            if(!choice) return;
+            const index = parseInt(choice) - 1;
+            if (customAlbums[index]) {
+                const targetAlbumName = customAlbums[index];
+                const transaction = db.transaction(['photos'], 'readwrite');
+                const store = transaction.objectStore('photos');
+                store.get(currentViewingPhotoId).onsuccess = (e) => {
+                    const data = e.target.result; data.album = targetAlbumName;
+                    store.put(data).onsuccess = () => { loadPhotos(); closeDetailModal(); syncCloudData(); };
+                };
+            }
+        }
+
+        function initMap() {
+            if (mapInstance) return;
+            mapInstance = L.map('map').setView([35.6895, 139.6917], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(mapInstance);
+        }
+
+        function updateMapMarkers(photos) {
+            if (!mapInstance) return;
+            mapMarkers.forEach(marker => mapInstance.removeLayer(marker)); mapMarkers = [];
+            photos.forEach(photo => {
+                if (photo.lat && photo.lng) {
+                    const customIcon = L.divIcon({
+                        className: 'custom-pin',
+                        html: `<div class="w-10 h-10 border-2 border-white rounded-lg overflow-hidden shadow-md" onclick="openDetailModalFromMap(${photo.id})"><img src="${photo.thumbnail || photo.image}" class="w-full h-full object-cover"></div>`,
+                        iconSize: [40, 40]
+                    });
+                    mapMarkers.push(L.marker([photo.lat, photo.lng], { icon: customIcon }).addTo(mapInstance));
+                }
+            });
+        }
+
+        window.openDetailModalFromMap = function(id) {
+            db.transaction(['photos'], 'readonly').objectStore('photos').get(id).onsuccess = (e) => { if(e.target.result) openDetailModal(e.target.result); };
+        };
+
+        function switchView(viewName) {
+            ['camera', 'album', 'map', 'stats', 'settings'].forEach(v => {
+                document.getElementById(`view-${v}`).classList.add('hidden'); document.getElementById(`nav-${v}`).classList.remove('nav-active');
+            });
+            document.getElementById(`view-${viewName}`).classList.remove('hidden'); document.getElementById(`nav-${viewName}`).classList.add('nav-active');
+
+            if (viewName === 'map') { setTimeout(() => { initMap(); mapInstance.invalidateSize(); loadPhotos(); }, 200); } 
+            else if (viewName === 'camera') { startCamera(); } 
+            else { if (localStream && !isRecording) localStream.getTracks().forEach(track => track.stop()); }
+            if (viewName === 'album') { syncCloudData(); }
+        }
+
+        function toggleFilter() {
+            isFilterOn = !isFilterOn;
+            const video = document.getElementById('video-preview');
+            const status = document.getElementById('filter-status');
+            if (isFilterOn) { video.classList.add('filter-active'); status.innerText = 'ON'; } 
+            else { video.classList.remove('filter-active'); status.innerText = 'OFF'; }
+        }
+
+        function toggleDualMode() {
+            isDualMode = !isDualMode;
+            const dualPreview = document.getElementById('dual-preview');
+            document.getElementById('dual-btn-text').innerText = isDualMode ? "ON" : "OFF";
+            if (isDualMode) dualPreview.classList.remove('hidden'); else dualPreview.classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
